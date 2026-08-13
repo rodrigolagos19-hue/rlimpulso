@@ -1,0 +1,319 @@
+git init
+
+git add .
+
+git commit -m "Primer commit - RL Impulso Comercial Industrial"
+
+git remote add origin https://github.com/rodrigolagos19-hue/rlimpulso.git
+
+git branch -M main
+
+git push -u origin main
+
+import { useState, useEffect } from "react";
+import { useSubmitDiagnostico } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { Briefcase, ChevronRight, ChevronLeft, MessageCircle, AlertCircle, ArrowRight, CheckCircle2, TrendingUp, BarChart, Target, Share2 } from "lucide-react";
+import { toast } from "sonner";
+import { motion, AnimatePresence } from "framer-motion";
+
+const SECTIONS = [
+  { id: "1", title: "Dependencia del dueño", icon: "🔑", items: ["Si falto un día, el negocio se resiente","Tomo casi todas las decisiones importantes","Nadie conoce el negocio como yo"] },
+  { id: "2", title: "Operación y tiempo", icon: "⏱️", items: ["Vivo apagando incendios, siempre en lo urgente","No tengo tiempo para pensar estratégicamente","Trabajo más horas que antes y gano lo mismo"] },
+  { id: "3", title: "Equipo", icon: "👥", items: ["El equipo me consulta absolutamente todo","Me cuesta delegar sin que algo falle","Siento que sostengo emocionalmente al equipo"] },
+  { id: "4", title: "Resultados y claridad", icon: "📊", items: ["No tengo números claros para decidir","Facturamos, pero no sé si el negocio es sano","No tengo objetivos claros a 12 meses"] },
+  { id: "5", title: "Sentimiento personal", icon: "🧠", items: ["Me siento cansado / saturado con la empresa","Perdí motivación o disfrute por lo que hago","Intuyo que quiero algo distinto pero no sé qué"] },
+];
+
+const PALABRAS_INAPROPIADAS = ["idiota","estupido","estúpido","imbecil","imbécil","pelotudo","boludo","hdp","hijo de puta","puta madre","mierda","culo","concha","pija","verga","carajo","forro","mogolico","mogólico","tarado","inutil","inútil","cagon","cagón","pendejo","gilipolla","cretino","bastardo","animal","menso","burro","asno"];
+const esInapropiado = (texto: string) => { const lower = texto.toLowerCase(); return PALABRAS_INAPROPIADAS.some((p) => lower.includes(p)); };
+
+const IA_OPCIONES = [
+  { value: "ya_uso", label: "Sí, ya uso IA o automatización", emoji: "🤖" },
+  { value: "evaluando", label: "Lo estoy evaluando", emoji: "🔍" },
+  { value: "no_lo_pense", label: "No lo pensé todavía", emoji: "🤔" },
+  { value: "no_aplica", label: "No creo que aplique a mi negocio", emoji: "🚫" },
+];
+
+const LOADING_MESSAGES = ["Analizando respuestas...","Identificando patrones...","Preparando diagnóstico..."];
+
+type Step = "welcome" | "survey" | "ia" | "lead" | "loading" | "result";
+
+export default function QuizApp() {
+  const [step, setStep] = useState<Step>("welcome");
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
+  const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [nombre, setNombre] = useState("");
+  const [empresa, setEmpresa] = useState("");
+  const [email, setEmail] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [otrosTexto, setOtrosTexto] = useState<Record<number, string>>({});
+  const [iaRespuesta, setIaRespuesta] = useState<string>("");
+  const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
+  const [resultData, setResultData] = useState<{ diagnostico: string; nivel: string; totalChecks: number; scoresPorSeccion: Record<string, number>; } | null>(null);
+
+  const submitDiagnostico = useSubmitDiagnostico();
+  const handleStart = () => setStep("survey");
+const toggleCheck = (sectionIdx: number, itemIdx: number) => {
+    const key = ${sectionIdx}-${itemIdx};
+    setCheckedItems((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleNextSection = () => {
+    const otroChecked = checkedItems[${currentSectionIndex}-otro];
+    const otroText = otrosTexto[currentSectionIndex] ?? "";
+    if (otroChecked && otroText && esInapropiado(otroText)) { toast.error("Por favor revisá el texto en 'Otro'. No se permiten palabras inapropiadas."); return; }
+    setDirection("forward");
+    if (currentSectionIndex < SECTIONS.length - 1) { setCurrentSectionIndex((prev) => prev + 1); } else { setStep("ia"); }
+  };
+
+  const handleBackSection = () => { setDirection("back"); if (currentSectionIndex > 0) { setCurrentSectionIndex((prev) => prev - 1); } else { setStep("welcome"); } };
+  const handleBackFromIa = () => { setDirection("back"); setCurrentSectionIndex(SECTIONS.length - 1); setStep("survey"); };
+  const handleBackFromLead = () => { setDirection("back"); setStep("ia"); };
+
+  const calculateScores = () => {
+    let totalChecks = 0;
+    const scoresPorSeccion: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+    Object.entries(checkedItems).forEach(([key, isChecked]) => {
+      if (isChecked) {
+        const [sectionIdxStr, itemKey] = key.split("-");
+        const sectionIdx = parseInt(sectionIdxStr);
+        if (itemKey === "otro") { if ((otrosTexto[sectionIdx] ?? "").trim().length > 0) { totalChecks++; scoresPorSeccion[(sectionIdx + 1).toString()]++; } }
+        else { totalChecks++; scoresPorSeccion[(sectionIdx + 1).toString()]++; }
+      }
+    });
+    const nivel = totalChecks <= 4 ? "verde" : totalChecks <= 8 ? "amarillo" : "rojo";
+    const otrosPorSeccion: Record<string, string> = {};
+    Object.entries(otrosTexto).forEach(([idx, text]) => { if (checkedItems[${idx}-otro] && text.trim()) { otrosPorSeccion[(parseInt(idx) + 1).toString()] = text.trim(); } });
+    if (iaRespuesta) { const label = IA_OPCIONES.find((o) => o.value === iaRespuesta)?.label ?? iaRespuesta; otrosPorSeccion["ia"] = label; }
+    return { totalChecks, nivel, scoresPorSeccion, otrosPorSeccion };
+  };
+
+  const handleSubmitLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombre.trim()) { toast.error("Por favor, ingresá tu nombre."); return; }
+    if (!whatsapp.trim()) { toast.error("El número de WhatsApp es obligatorio para recibir tu diagnóstico."); return; }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { toast.error("El email no tiene un formato válido."); return; }
+    setDirection("forward"); setStep("loading");
+  };
+
+  useEffect(() => {
+    if (step === "loading") {
+      const interval = setInterval(() => { setLoadingMessageIndex((prev) => (prev + 1) % LOADING_MESSAGES.length); }, 1200);
+      const processData = async () => {
+        const { totalChecks, nivel, scoresPorSeccion, otrosPorSeccion } = calculateScores();
+        try {
+await new Promise(resolve => setTimeout(resolve, 2500));
+          const response = await submitDiagnostico.mutateAsync({ data: { nombre, empresa: empresa.trim() || null, email: email.trim() || null, whatsapp: whatsapp || null, totalChecks, nivel, scoresPorSeccion, otrosPorSeccion: Object.keys(otrosPorSeccion).length > 0 ? otrosPorSeccion : undefined } });
+          setResultData({ diagnostico: response.diagnostico || "Análisis completado.", nivel: response.nivel, totalChecks: response.totalChecks, scoresPorSeccion });
+          setStep("result");
+        } catch (error) { toast.error("Hubo un error al procesar tu diagnóstico. Intentá de nuevo."); setStep("lead"); }
+      };
+      processData();
+      return () => clearInterval(interval);
+    }
+    return undefined;
+  }, [step]);
+
+  const getBadgeColor = (nivel: string) => {
+    switch (nivel.toLowerCase()) {
+      case "verde": return "bg-emerald-100 text-emerald-800 border-emerald-200";
+      case "amarillo": return "bg-yellow-100 text-yellow-800 border-yellow-200";
+      case "rojo": return "bg-red-100 text-red-800 border-red-200";
+      default: return "bg-gray-100 text-gray-800 border-gray-200";
+    }
+  };
+
+  const contactRodrigo = () => {
+    if (!resultData) return;
+    const phone = "5491157994526";
+    const msg = Hola Rubén, soy ${nombre}. Completé el autodiagnóstico. Mi nivel es ${resultData.nivel.toUpperCase()} con ${resultData.totalChecks} puntos. Me gustaría conversar.;
+    window.open(https://wa.me/${phone}?text=${encodeURIComponent(msg)}, "_blank");
+  };
+
+  const shareQuiz = () => {
+    if (!resultData) return;
+    const url = window.location.href;
+    const nivelEmoji = resultData.nivel === "verde" ? "🟢" : resultData.nivel === "amarillo" ? "🟡" : "🔴";
+    const msg = Hice el autodiagnóstico empresarial y me salió ${nivelEmoji} ${resultData.totalChecks}/15.\n\nMientras muchos se quejan de la economía, los que crecen se adaptan. ¿Sabés cómo está tu empresa? Hacelo en 2 minutos:\n${url};
+    window.open(https://wa.me/?text=${encodeURIComponent(msg)}, "_blank");
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-background flex flex-col justify-center items-center p-4 py-8">
+      <div className="w-full max-w-md mx-auto flex flex-col gap-6">
+        {step !== "welcome" && step !== "loading" && (
+          <div className="text-center space-y-1 mb-2">
+            <h2 className="text-xl font-bold tracking-tight text-primary flex items-center justify-center gap-2"><Briefcase className="w-5 h-5 text-accent" />Impulso Comercial</h2>
+            <p className="text-xs text-muted-foreground uppercase tracking-widest font-semibold">Autodiagnóstico Empresarial</p>
+          </div>
+        )}
+
+        <AnimatePresence mode="wait" initial={false}>
+          {step === "welcome" && (
+            <motion.div key="welcome" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="flex flex-col gap-8">
+              <div className="text-center pt-8">
+                <div className="inline-flex items-center justify-center p-4 bg-primary/5 rounded-full mb-6"><Briefcase className="w-10 h-10 text-primary" /></div>
+ <h1 className="text-3xl font-extrabold text-foreground mb-4 leading-tight">¿Tu empresa te <br/> quedó chica?</h1>
+                <p className="text-muted-foreground text-lg px-4">Descubrí si tu negocio está preparado para escalar o si sos el principal cuello de botella.</p>
+              </div>
+              <div className="space-y-4 px-2">
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><Target className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Diagnóstico rápido</h3><p className="text-sm text-muted-foreground mt-0.5">15 preguntas clave sobre tu gestión diaria y equipo.</p></div></div>
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><TrendingUp className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Análisis con IA</h3><p className="text-sm text-muted-foreground mt-0.5">Obtené una evaluación instantánea de tu situación actual.</p></div></div>
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><CheckCircle2 className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Plan de acción</h3><p className="text-sm text-muted-foreground mt-0.5">Identificá qué áreas necesitas delegar para volver a crecer.</p></div></div>
+              </div>
+              <div className="pt-4">
+                <Button size="lg" className="w-full h-14 text-lg font-bold rounded-xl shadow-md hover-elevate bg-primary text-primary-foreground" onClick={handleStart} data-testid="button-start-quiz">Empezar ahora <ArrowRight className="w-5 h-5 ml-2" /></Button>
+                <p className="text-center text-xs text-muted-foreground mt-4">Lleva menos de 2 minutos.</p>
+                <div className="text-center mt-6"><a href="admin" className="text-xs text-muted-foreground/40 hover:text-muted-foreground transition-colors">Administrador</a></div>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "survey" && (
+            <motion.div key={survey-${currentSectionIndex}} initial={{ opacity: 0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: direction === "back" ? 20 : -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm font-medium text-muted-foreground"><span>Sección {currentSectionIndex + 1} de {SECTIONS.length}</span><span>{Math.round(((currentSectionIndex) / SECTIONS.length) * 100)}% completado</span></div>
+                <Progress value={((currentSectionIndex) / SECTIONS.length) * 100} className="h-2" />
+              </div>
+              <Card className="border-border shadow-sm overflow-hidden">
+<div className="bg-muted/30 px-6 py-4 border-b border-border flex items-center gap-3"><span className="text-2xl">{SECTIONS[currentSectionIndex].icon}</span><h3 className="font-semibold text-lg text-foreground">{SECTIONS[currentSectionIndex].title}</h3></div>
+                <CardContent className="p-0">
+                  <div className="divide-y divide-border">
+                    {SECTIONS[currentSectionIndex].items.map((item, idx) => {
+                      const isChecked = !!checkedItems[${currentSectionIndex}-${idx}];
+                      return (
+                        <label key={idx} className={flex items-start gap-4 p-5 cursor-pointer transition-colors duration-200 ${isChecked ? 'bg-primary/5' : 'hover:bg-muted/50'}}>
+                          <Checkbox className="mt-0.5 w-5 h-5 rounded-sm data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary" checked={isChecked} onCheckedChange={() => toggleCheck(currentSectionIndex, idx)} data-testid={checkbox-item-${currentSectionIndex}-${idx}} />
+                          <span className={text-base leading-snug ${isChecked ? 'text-foreground font-medium' : 'text-muted-foreground'}}>{item}</span>
+                        </label>
+                      );
+                    })}
+                    {(() => {
+                      const otroKey = ${currentSectionIndex}-otro;
+                      const otroChecked = !!checkedItems[otroKey];
+                      return (
+                        <div className={p-5 transition-colors duration-200 ${otroChecked ? 'bg-primary/5' : 'hover:bg-muted/50'}}>
+                          <label className="flex items-start gap-4 cursor-pointer">
+                            <Checkbox className="mt-0.5 w-5 h-5 rounded-sm data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary" checked={otroChecked} onCheckedChange={() => setCheckedItems((prev) => ({ ...prev, [otroKey]: !prev[otroKey] }))} />
+                            <span className={text-base leading-snug ${otroChecked ? 'text-foreground font-medium' : 'text-muted-foreground'}}>Otro…</span>
+                          </label>
+                          {otroChecked && (<input autoFocus type="text" placeholder="Contanos qué sentís o vivís en esta área…" value={otrosTexto[currentSectionIndex] ?? ""} onChange={(e) => setOtrosTexto((prev) => ({ ...prev, [currentSectionIndex]: e.target.value }))} className="mt-3 ml-9 w-[calc(100%-2.25rem)] rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40" />)}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </CardContent>
+              </Card>
+<div className="pt-2 flex flex-col gap-2">
+                <Button size="lg" className="w-full h-14 text-base font-semibold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-sm" onClick={handleNextSection} data-testid="button-next-section">{currentSectionIndex < SECTIONS.length - 1 ? (<>Siguiente <ChevronRight className="w-5 h-5 ml-1" /></>) : (<>Ver mi diagnóstico <BarChart className="w-5 h-5 ml-2" /></>)}</Button>
+                <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackSection}><ChevronLeft className="w-4 h-4 mr-1" />{currentSectionIndex > 0 ? "Sección anterior" : "Volver al inicio"}</Button>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "ia" && (
+            <motion.div key="ia" initial={{ opacity: 0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: direction === "back" ? 20 : -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="text-center space-y-2 mb-2">
+                <div className="inline-flex items-center justify-center p-3 bg-accent/10 rounded-full mb-2"><span className="text-3xl">🤖</span></div>
+                <h2 className="text-2xl font-bold text-foreground">Una pregunta más</h2>
+                <p className="text-muted-foreground text-base px-2">¿Estás usando o pensando incorporar IA o automatización en tu empresa?</p>
+              </div>
+              <div className="space-y-3">
+                {IA_OPCIONES.map((op) => {
+                  const selected = iaRespuesta === op.value;
+                  return (<button key={op.value} type="button" onClick={() => setIaRespuesta(op.value)} className={w-full flex items-center gap-4 p-4 rounded-xl border-2 text-left transition-all duration-200 ${selected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-white hover:border-primary/40 hover:bg-muted/30"}}><span className="text-2xl shrink-0">{op.emoji}</span><span className={font-medium text-base ${selected ? "text-primary" : "text-foreground"}}>{op.label}</span>{selected && <CheckCircle2 className="w-5 h-5 text-primary ml-auto shrink-0" />}</button>);
+                })}
+              </div>
+              <div className="flex flex-col gap-2 mt-2">
+                <Button size="lg" className="w-full h-14 text-base font-semibold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-sm" onClick={() => { setDirection("forward"); setStep("lead"); }}>{iaRespuesta ? <>Continuar <ChevronRight className="w-5 h-5 ml-1" /></> : <>Saltar <ChevronRight className="w-5 h-5 ml-1" /></>}</Button>
+                <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackFromIa}><ChevronLeft className="w-4 h-4 mr-1" />Sección anterior</Button>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "lead" && (
+            <motion.div key="lead" initial={{ opacity: 0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="text-center space-y-2 mb-2">
+  <div className="inline-flex items-center justify-center p-3 bg-accent/10 rounded-full mb-2"><CheckCircle2 className="w-8 h-8 text-accent" /></div>
+                <h2 className="text-2xl font-bold text-foreground">Un paso más</h2>
+                <p className="text-muted-foreground">Ingresá tus datos para recibir tu <strong>Reporte Ejecutivo de Diagnóstico</strong> personalizado.</p>
+              </div>
+              <form onSubmit={handleSubmitLead} className="space-y-6">
+                <Card className="border-border shadow-sm">
+                  <CardContent className="p-6 space-y-5">
+                    <div className="space-y-2"><Label htmlFor="nombre" className="text-sm font-semibold">Nombre y Apellido <span className="text-destructive">*</span></Label><Input id="nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Juan Pérez" className="h-12 bg-muted/20" required data-testid="input-nombre" /></div>
+                    <div className="space-y-2"><Label htmlFor="empresa" className="text-sm font-semibold">Empresa <span className="text-muted-foreground font-normal text-xs">(opcional)</span></Label><Input id="empresa" value={empresa} onChange={(e) => setEmpresa(e.target.value)} placeholder="Ej. Metalúrgica del Sur S.A." className="h-12 bg-muted/20" data-testid="input-empresa" /></div>
+                    <div className="space-y-2"><Label htmlFor="email" className="text-sm font-semibold">Email <span className="text-muted-foreground font-normal text-xs">(opcional)</span></Label><Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="juan@empresa.com" className="h-12 bg-muted/20" data-testid="input-email" /></div>
+                    <div className="space-y-2"><Label htmlFor="whatsapp" className="text-sm font-semibold">WhatsApp <span className="text-destructive">*</span></Label><Input id="whatsapp" type="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="+54 9 11 1234 5678" className="h-12 bg-muted/20" required data-testid="input-whatsapp" /><p className="text-xs text-muted-foreground">Necesario para enviarte el informe personalizado.</p></div>
+                  </CardContent>
+                </Card>
+                <div className="flex flex-col gap-2">
+                  <Button type="submit" size="lg" className="w-full h-14 text-lg font-bold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-md" data-testid="button-submit-lead">Quiero mi diagnóstico ejecutivo <ArrowRight className="w-5 h-5 ml-2" /></Button>
+                  <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackFromLead}><ChevronLeft className="w-4 h-4 mr-1" />Volver a la pregunta anterior</Button>
+                </div>
+              </form>
+            </motion.div>
+          )}
+
+          {step === "loading" && (
+            <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col items-center justify-center py-20 gap-8">
+  <div className="relative"><div className="absolute inset-0 bg-primary/20 blur-xl rounded-full"></div><Spinner className="w-16 h-16 text-primary relative z-10" /></div>
+              <div className="h-8 flex items-center justify-center overflow-hidden">
+                <AnimatePresence mode="wait">
+                  <motion.p key={loadingMessageIndex} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -20, opacity: 0 }} transition={{ duration: 0.3 }} className="text-lg font-medium text-foreground">{LOADING_MESSAGES[loadingMessageIndex]}</motion.p>
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "result" && resultData && (
+            <motion.div key="result" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-6 w-full pb-8">
+              <div className="text-center space-y-3">
+                <h2 className="text-2xl font-bold text-foreground">Tu Diagnóstico</h2>
+                <div className="flex justify-center"><div className={px-5 py-2 rounded-full border font-bold text-sm uppercase tracking-wider flex items-center gap-2 ${getBadgeColor(resultData.nivel)}}>Nivel de riesgo: {resultData.nivel}</div></div>
+              </div>
+              <Card className="border-border shadow-sm overflow-hidden bg-white">
+                <CardHeader className="bg-muted/30 pb-4 border-b border-border">
+                  <CardTitle className="text-base text-center text-muted-foreground">Puntaje total</CardTitle>
+                  <div className="text-5xl font-black text-center text-primary mt-2">{resultData.totalChecks}<span className="text-2xl text-muted-foreground">/15</span></div>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <div className="space-y-4 mb-6">
+                    <h4 className="font-semibold text-sm text-foreground uppercase tracking-wide">Desglose por área</h4>
+                    <div className="space-y-3">
+                      {SECTIONS.map((section, idx) => {
+                        const score = resultData.scoresPorSeccion[(idx + 1).toString()] || 0;
+                        const percentage = (score / 3) * 100;
+                        const isHighRisk = score >= 2;
+                        return (
+                          <div key={idx} className="space-y-1.5">
+                            <div className="flex justify-between text-sm"><span className="text-muted-foreground flex items-center gap-1.5"><span>{section.icon}</span><span className="font-medium text-foreground">{section.title}</span></span><span className={font-bold ${isHighRisk ? 'text-destructive' : 'text-muted-foreground'}}>{score}/3</span></div>
+                            <Progress value={percentage} className={h-1.5 ${isHighRisk ? 'bg-destructive/20 [&>div]:bg-destructive' : '[&>div]:bg-primary'}} />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+ <div className="bg-muted/30 p-5 rounded-xl border border-border"><h4 className="font-bold text-foreground mb-2 flex items-center gap-2"><AlertCircle className="w-5 h-5 text-accent" />Análisis</h4><p className="text-sm text-muted-foreground leading-relaxed">{resultData.diagnostico}</p></div>
+                </CardContent>
+              </Card>
+              <div className="mt-2 flex flex-col gap-3">
+                <Button size="lg" className="w-full h-14 text-base font-bold rounded-xl shadow-lg hover-elevate bg-[#25D366] hover:bg-[#20bd5a] text-white border border-[#1da851]" onClick={contactRodrigo} data-testid="button-whatsapp-contact"><MessageCircle className="w-6 h-6 mr-2" />Analizar mi PyME con un experto</Button>
+                <p className="text-xs text-center text-muted-foreground">Hablemos sobre cómo optimizar tu negocio y recuperar tu tiempo.</p>
+                <div className="border-t border-border pt-3"><Button variant="outline" size="lg" className="w-full h-12 text-sm font-semibold rounded-xl border-border text-muted-foreground hover:text-foreground hover:bg-muted/50" onClick={shareQuiz} data-testid="button-share-quiz"><Share2 className="w-4 h-4 mr-2" />¿Tu socio sabe cómo está su empresa? Mandaselo</Button></div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
