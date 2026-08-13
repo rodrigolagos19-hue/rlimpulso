@@ -317,3 +317,588 @@ await new Promise(resolve => setTimeout(resolve, 2500));
     </div>
   );
 }
+### 📄 Archivo 1: artifacts/autodiagnostico/src/pages/QuizApp.tsx
+(El test completo — flujo, preguntas, formulario y resultado)
+
+<details>
+<summary>Ver código completo</summary>
+
+tsx
+import { useState, useEffect } from "react";
+import { useSubmitDiagnostico } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import { Briefcase, ChevronRight, ChevronLeft, MessageCircle, AlertCircle, ArrowRight, CheckCircle2, TrendingUp, BarChart, Target, Share2 } from "lucide-react";
+import { toast } from "sonner";
+import { motion, AnimatePresence } from "framer-motion";
+
+const SECTIONS = [
+  { id: "1", title: "Dependencia del dueño", icon: "🔑", items: ["Si falto un día, el negocio se resiente","Tomo casi todas las decisiones importantes","Nadie conoce el negocio como yo"] },
+  { id: "2", title: "Operación y tiempo", icon: "⏱️", items: ["Vivo apagando incendios, siempre en lo urgente","No tengo tiempo para pensar estratégicamente","Trabajo más horas que antes y gano lo mismo"] },
+  { id: "3", title: "Equipo", icon: "👥", items: ["El equipo me consulta absolutamente todo","Me cuesta delegar sin que algo falle","Siento que sostengo emocionalmente al equipo"] },
+  { id: "4", title: "Resultados y claridad", icon: "📊", items: ["No tengo números claros para decidir","Facturamos, pero no sé si el negocio es sano","No tengo objetivos claros a 12 meses"] },
+  { id: "5", title: "Sentimiento personal", icon: "🧠", items: ["Me siento cansado / saturado con la empresa","Perdí motivación o disfrute por lo que hago","Intuyo que quiero algo distinto pero no sé qué"] },
+];
+
+const PALABRAS_INAPROPIADAS = ["idiota","estupido","estúpido","imbecil","imbécil","pelotudo","boludo","hdp","hijo de puta","puta madre","mierda","culo","concha","pija","verga","carajo","forro","mogolico","mogólico","tarado","inutil","inútil","cagon","cagón","pendejo","gilipolla","cretino","bastardo","animal","menso","burro","asno"];
+const esInapropiado = (texto: string) => { const lower = texto.toLowerCase(); return PALABRAS_INAPROPIADAS.some((p) => lower.includes(p)); };
+
+const IA_OPCIONES = [
+  { value: "ya_uso", label: "Sí, ya uso IA o automatización", emoji: "🤖" },
+  { value: "evaluando", label: "Lo estoy evaluando", emoji: "🔍" },
+  { value: "no_lo_pense", label: "No lo pensé todavía", emoji: "🤔" },
+  { value: "no_aplica", label: "No creo que aplique a mi negocio", emoji: "🚫" },
+];
+
+const LOADING_MESSAGES = ["Analizando respuestas...","Identificando patrones...","Preparando diagnóstico..."];
+
+type Step = "welcome" | "survey" | "ia" | "lead" | "loading" | "result";
+
+export default function QuizApp() {
+  const [step, setStep] = useState<Step>("welcome");
+  const [direction, setDirection] = useState<"forward" | "back">("forward");
+  const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [nombre, setNombre] = useState("");
+  const [empresa, setEmpresa] = useState("");
+  const [email, setEmail] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [otrosTexto, setOtrosTexto] = useState<Record<number, string>>({});
+  const [iaRespuesta, setIaRespuesta] = useState<string>("");
+  const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
+const [resultData, setResultData] = useState<{ diagnostico: string; nivel: string; totalChecks: number; scoresPorSeccion: Record<string, number>; } | null>(null);
+
+  const submitDiagnostico = useSubmitDiagnostico();
+  const handleStart = () => setStep("survey");
+
+  const toggleCheck = (sectionIdx: number, itemIdx: number) => {
+    const key = `${sectionIdx}-${itemIdx}`;
+    setCheckedItems((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleNextSection = () => {
+    const otroChecked = checkedItems[`${currentSectionIndex}-otro`];
+    const otroText = otrosTexto[currentSectionIndex] ?? "";
+    if (otroChecked && otroText && esInapropiado(otroText)) { toast.error("Por favor revisá el texto en 'Otro'. No se permiten palabras inapropiadas."); return; }
+    setDirection("forward");
+    if (currentSectionIndex < SECTIONS.length - 1) { setCurrentSectionIndex((prev) => prev + 1); } else { setStep("ia"); }
+  };
+
+  const handleBackSection = () => { setDirection("back"); if (currentSectionIndex > 0) { setCurrentSectionIndex((prev) => prev - 1); } else { setStep("welcome"); } };
+  const handleBackFromIa = () => { setDirection("back"); setCurrentSectionIndex(SECTIONS.length - 1); setStep("survey"); };
+  const handleBackFromLead = () => { setDirection("back"); setStep("ia"); };
+
+  const calculateScores = () => {
+    let totalChecks = 0;
+    const scoresPorSeccion: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+    Object.entries(checkedItems).forEach(([key, isChecked]) => {
+      if (isChecked) {
+        const [sectionIdxStr, itemKey] = key.split("-");
+        const sectionIdx = parseInt(sectionIdxStr);
+        if (itemKey === "otro") { if ((otrosTexto[sectionIdx] ?? "").trim().length > 0) { totalChecks++; scoresPorSeccion[(sectionIdx + 1).toString()]++; } }
+        else { totalChecks++; scoresPorSeccion[(sectionIdx + 1).toString()]++; }
+      }
+    });
+    const nivel = totalChecks <= 4 ? "verde" : totalChecks <= 8 ? "amarillo" : "rojo";
+    const otrosPorSeccion: Record<string, string> = {};
+    Object.entries(otrosTexto).forEach(([idx, text]) => { if (checkedItems[`${idx}-otro`] && text.trim()) { otrosPorSeccion[(parseInt(idx) + 1).toString()] = text.trim(); } });
+    if (iaRespuesta) { const label = IA_OPCIONES.find((o) => o.value === iaRespuesta)?.label ?? iaRespuesta; otrosPorSeccion["ia"] = label; }
+    return { totalChecks, nivel, scoresPorSeccion, otrosPorSeccion };
+  };
+
+  const handleSubmitLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombre.trim()) { toast.error("Por favor, ingresá tu nombre."); return; }
+    if (!whatsapp.trim()) { toast.error("El número de WhatsApp es obligatorio para recibir tu diagnóstico."); return; }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { toast.error("El email no tiene un formato válido."); return; }
+    setDirection("forward"); setStep("loading");
+  };
+
+  useEffect(() => {
+    if (step === "loading") {
+      const interval = setInterval(() => { setLoadingMessageIndex((prev) => (prev + 1) % 
+LOADING_MESSAGES.length); }, 1200);
+      const processData = async () => {
+        const { totalChecks, nivel, scoresPorSeccion, otrosPorSeccion } = calculateScores();
+        try {
+          await new Promise(resolve => setTimeout(resolve, 2500));
+          const response = await submitDiagnostico.mutateAsync({ data: { nombre, empresa: empresa.trim() || null, email: email.trim() || null, whatsapp: whatsapp || null, totalChecks, nivel, scoresPorSeccion, otrosPorSeccion: Object.keys(otrosPorSeccion).length > 0 ? otrosPorSeccion : undefined } });
+          setResultData({ diagnostico: response.diagnostico || "Análisis completado.", nivel: response.nivel, totalChecks: response.totalChecks, scoresPorSeccion });
+          setStep("result");
+        } catch (error) { toast.error("Hubo un error al procesar tu diagnóstico. Intentá de nuevo."); setStep("lead"); }
+      };
+      processData();
+      return () => clearInterval(interval);
+    }
+    return undefined;
+  }, [step]);
+
+  const getBadgeColor = (nivel: string) => {
+    switch (nivel.toLowerCase()) {
+      case "verde": return "bg-emerald-100 text-emerald-800 border-emerald-200";
+      case "amarillo": return "bg-yellow-100 text-yellow-800 border-yellow-200";
+      case "rojo": return "bg-red-100 text-red-800 border-red-200";
+      default: return "bg-gray-100 text-gray-800 border-gray-200";
+    }
+  };
+
+  const contactRodrigo = () => {
+    if (!resultData) return;
+    const phone = "5491157994526";
+    const msg = `Hola Rubén, soy ${nombre}. Completé el autodiagnóstico. Mi nivel es ${resultData.nivel.toUpperCase()} con ${resultData.totalChecks} puntos. Me gustaría conversar.`;
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
+  const shareQuiz = () => {
+    if (!resultData) return;
+    const url = window.location.href;
+    const nivelEmoji = resultData.nivel === "verde" ? "🟢" : resultData.nivel === "amarillo" ? "🟡" : "🔴";
+    const msg = `Hice el autodiagnóstico empresarial y me salió ${nivelEmoji} ${resultData.totalChecks}/15.\n\nMientras muchos se quejan de la economía, los que crecen se adaptan. ¿Sabés cómo está tu empresa? Hacelo en 2 minutos:\n${url}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-background flex flex-col justify-center items-center p-4 py-8">
+      <div className="w-full max-w-md mx-auto flex flex-col gap-6">
+        {step !== "welcome" && step !== "loading" && (
+          <div className="text-center space-y-1 mb-2">
+            <h2 className="text-xl font-bold tracking-tight text-primary flex items-center justify-center gap-2"><Briefcase className="w-5 h-5 text-accent" />Impulso Comercial</h2>
+            <p className="text-xs text-muted-foreground uppercase tracking-widest font-semibold">Autodiagnóstico Empresarial</p>
+          </div>
+        )}
+
+        <AnimatePresence mode="wait" initial={false}>
+          {step === "welcome" && (
+            <motion.div key="welcome" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="flex flex-col gap-8">
+              <div className="text-center pt-8">
+<div className="inline-flex items-center justify-center p-4 bg-primary/5 rounded-full mb-6"><Briefcase className="w-10 h-10 text-primary" /></div>
+                <h1 className="text-3xl font-extrabold text-foreground mb-4 leading-tight">¿Tu empresa te <br/> quedó chica?</h1>
+                <p className="text-muted-foreground text-lg px-4">Descubrí si tu negocio está preparado para escalar o si sos el principal cuello de botella.</p>
+              </div>
+              <div className="space-y-4 px-2">
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><Target className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Diagnóstico rápido</h3><p className="text-sm text-muted-foreground mt-0.5">15 preguntas clave sobre tu gestión diaria y equipo.</p></div></div>
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><TrendingUp className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Análisis con IA</h3><p className="text-sm text-muted-foreground mt-0.5">Obtené una evaluación instantánea de tu situación actual.</p></div></div>
+                <div className="flex gap-4 items-start bg-white p-4 rounded-xl shadow-sm border border-border/50"><div className="bg-accent/10 p-2 rounded-lg shrink-0"><CheckCircle2 className="w-5 h-5 text-accent" /></div><div><h3 className="font-semibold text-foreground text-sm">Plan de acción</h3><p className="text-sm text-muted-foreground mt-0.5">Identificá qué áreas necesitas delegar para volver a crecer.</p></div></div>
+              </div>
+              <div className="pt-4">
+                <Button size="lg" className="w-full h-14 text-lg font-bold rounded-xl shadow-md hover-elevate bg-primary text-primary-foreground" onClick={handleStart} data-testid="button-start-quiz">Empezar ahora <ArrowRight className="w-5 h-5 ml-2" /></Button>
+                <p className="text-center text-xs text-muted-foreground mt-4">Lleva menos de 2 minutos.</p>
+                <div className="text-center mt-6"><a href="admin" className="text-xs text-muted-foreground/40 hover:text-muted-foreground transition-colors">Administrador</a></div>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "survey" && (
+            <motion.div key={`survey-${currentSectionIndex}`} initial={{ opacity: 0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: direction === "back" ? 20 : -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm font-medium text-muted-foreground"><span>Sección {currentSectionIndex + 1} de {SECTIONS.length}</span><span>{Math.round(((currentSectionIndex) / SECTIONS.length) * 100)}% completado</span></div>
+ <Progress value={((currentSectionIndex) / SECTIONS.length) * 100} className="h-2" />
+              </div>
+              <Card className="border-border shadow-sm overflow-hidden">
+                <div className="bg-muted/30 px-6 py-4 border-b border-border flex items-center gap-3"><span className="text-2xl">{SECTIONS[currentSectionIndex].icon}</span><h3 className="font-semibold text-lg text-foreground">{SECTIONS[currentSectionIndex].title}</h3></div>
+                <CardContent className="p-0">
+                  <div className="divide-y divide-border">
+                    {SECTIONS[currentSectionIndex].items.map((item, idx) => {
+                      const isChecked = !!checkedItems[`${currentSectionIndex}-${idx}`];
+                      return (
+                        <label key={idx} className={`flex items-start gap-4 p-5 cursor-pointer transition-colors duration-200 ${isChecked ? 'bg-primary/5' : 'hover:bg-muted/50'}`}>
+                          <Checkbox className="mt-0.5 w-5 h-5 rounded-sm data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary" checked={isChecked} onCheckedChange={() => toggleCheck(currentSectionIndex, idx)} data-testid={`checkbox-item-${currentSectionIndex}-${idx}`} />
+                          <span className={`text-base leading-snug ${isChecked ? 'text-foreground font-medium' : 'text-muted-foreground'}`}>{item}</span>
+                        </label>
+                      );
+                    })}
+                    {(() => {
+                      const otroKey = `${currentSectionIndex}-otro`;
+                      const otroChecked = !!checkedItems[otroKey];
+                      return (
+                        <div className={`p-5 transition-colors duration-200 ${otroChecked ? 'bg-primary/5' : 'hover:bg-muted/50'}`}>
+                          <label className="flex items-start gap-4 cursor-pointer">
+                            <Checkbox className="mt-0.5 w-5 h-5 rounded-sm data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary" checked={otroChecked} onCheckedChange={() => setCheckedItems((prev) => ({ ...prev, [otroKey]: !prev[otroKey] }))} />
+                            <span className={`text-base leading-snug ${otroChecked ? 'text-foreground font-medium' : 'text-muted-foreground'}`}>Otro…</span>
+                          </label>
+                          {otroChecked && (<input autoFocus type="text" placeholder="Contanos qué sentís o vivís en esta área…" value={otrosTexto[currentSectionIndex] ?? ""} onChange={(e) => setOtrosTexto((prev) => ({ ...prev, [currentSectionIndex]: e.target.value }))} className="mt-3 ml-9 w-[calc(100%-2.25rem)] rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40" />)}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </CardContent>
+              </Card>
+ <div className="pt-2 flex flex-col gap-2">
+                <Button size="lg" className="w-full h-14 text-base font-semibold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-sm" onClick={handleNextSection} data-testid="button-next-section">{currentSectionIndex < SECTIONS.length - 1 ? (<>Siguiente <ChevronRight className="w-5 h-5 ml-1" /></>) : (<>Ver mi diagnóstico <BarChart className="w-5 h-5 ml-2" /></>)}</Button>
+                <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackSection}><ChevronLeft className="w-4 h-4 mr-1" />{currentSectionIndex > 0 ? "Sección anterior" : "Volver al inicio"}</Button>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "ia" && (
+            <motion.div key="ia" initial={{ opacity: 0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: direction === "back" ? 20 : -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="text-center space-y-2 mb-2">
+                <div className="inline-flex items-center justify-center p-3 bg-accent/10 rounded-full mb-2"><span className="text-3xl">🤖</span></div>
+                <h2 className="text-2xl font-bold text-foreground">Una pregunta más</h2>
+                <p className="text-muted-foreground text-base px-2">¿Estás usando o pensando incorporar IA o automatización en tu empresa?</p>
+              </div>
+              <div className="space-y-3">
+                {IA_OPCIONES.map((op) => {
+                  const selected = iaRespuesta === op.value;
+                  return (<button key={op.value} type="button" onClick={() => setIaRespuesta(op.value)} className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 text-left transition-all duration-200 ${selected ? "border-primary bg-primary/5 shadow-sm" : "border-border bg-white hover:border-primary/40 hover:bg-muted/30"}`}><span className="text-2xl shrink-0">{op.emoji}</span><span className={`font-medium text-base ${selected ? "text-primary" : "text-foreground"}`}>{op.label}</span>{selected && <CheckCircle2 className="w-5 h-5 text-primary ml-auto shrink-0" />}</button>);
+                })}
+              </div>
+              <div className="flex flex-col gap-2 mt-2">
+                <Button size="lg" className="w-full h-14 text-base font-semibold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-sm" onClick={() => { setDirection("forward"); setStep("lead"); }}>{iaRespuesta ? <>Continuar <ChevronRight className="w-5 h-5 ml-1" /></> : <>Saltar <ChevronRight className="w-5 h-5 ml-1" /></>}</Button>
+                <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackFromIa}><ChevronLeft className="w-4 h-4 mr-1" />Sección anterior</Button>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "lead" && (
+            <motion.div key="lead" initial={{ opacity:
+0, x: direction === "back" ? -20 : 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.2 }} className="flex flex-col gap-6">
+              <div className="text-center space-y-2 mb-2">
+                <div className="inline-flex items-center justify-center p-3 bg-accent/10 rounded-full mb-2"><CheckCircle2 className="w-8 h-8 text-accent" /></div>
+                <h2 className="text-2xl font-bold text-foreground">Un paso más</h2>
+                <p className="text-muted-foreground">Ingresá tus datos para recibir tu <strong>Reporte Ejecutivo de Diagnóstico</strong> personalizado.</p>
+              </div>
+              <form onSubmit={handleSubmitLead} className="space-y-6">
+                <Card className="border-border shadow-sm">
+                  <CardContent className="p-6 space-y-5">
+                    <div className="space-y-2"><Label htmlFor="nombre" className="text-sm font-semibold">Nombre y Apellido <span className="text-destructive">*</span></Label><Input id="nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Juan Pérez" className="h-12 bg-muted/20" required data-testid="input-nombre" /></div>
+                    <div className="space-y-2"><Label htmlFor="empresa" className="text-sm font-semibold">Empresa <span className="text-muted-foreground font-normal text-xs">(opcional)</span></Label><Input id="empresa" value={empresa} onChange={(e) => setEmpresa(e.target.value)} placeholder="Ej. Metalúrgica del Sur S.A." className="h-12 bg-muted/20" data-testid="input-empresa" /></div>
+                    <div className="space-y-2"><Label htmlFor="email" className="text-sm font-semibold">Email <span className="text-muted-foreground font-normal text-xs">(opcional)</span></Label><Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="juan@empresa.com" className="h-12 bg-muted/20" data-testid="input-email" /></div>
+                    <div className="space-y-2"><Label htmlFor="whatsapp" className="text-sm font-semibold">WhatsApp <span className="text-destructive">*</span></Label><Input id="whatsapp" type="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="+54 9 11 1234 5678" className="h-12 bg-muted/20" required data-testid="input-whatsapp" /><p className="text-xs text-muted-foreground">Necesario para enviarte el informe personalizado.</p></div>
+                  </CardContent>
+                </Card>
+                <div className="flex flex-col gap-2">
+                  <Button type="submit" size="lg" className="w-full h-14 text-lg font-bold rounded-xl bg-primary text-primary-foreground hover-elevate shadow-md" data-testid="button-submit-lead">Quiero mi diagnóstico ejecutivo <ArrowRight className="w-5 h-5 ml-2" /></Button>
+                  <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={handleBackFromLead}><ChevronLeft className="w-4 h-4 mr-1" />Volver a la pregunta anterior</Button>
+                </div>
+  </form>
+            </motion.div>
+          )}
+
+          {step === "loading" && (
+            <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col items-center justify-center py-20 gap-8">
+              <div className="relative"><div className="absolute inset-0 bg-primary/20 blur-xl rounded-full"></div><Spinner className="w-16 h-16 text-primary relative z-10" /></div>
+              <div className="h-8 flex items-center justify-center overflow-hidden">
+                <AnimatePresence mode="wait">
+                  <motion.p key={loadingMessageIndex} initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -20, opacity: 0 }} transition={{ duration: 0.3 }} className="text-lg font-medium text-foreground">{LOADING_MESSAGES[loadingMessageIndex]}</motion.p>
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+
+          {step === "result" && resultData && (
+            <motion.div key="result" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-6 w-full pb-8">
+              <div className="text-center space-y-3">
+                <h2 className="text-2xl font-bold text-foreground">Tu Diagnóstico</h2>
+                <div className="flex justify-center"><div className={`px-5 py-2 rounded-full border font-bold text-sm uppercase tracking-wider flex items-center gap-2 ${getBadgeColor(resultData.nivel)}`}>Nivel de riesgo: {resultData.nivel}</div></div>
+              </div>
+              <Card className="border-border shadow-sm overflow-hidden bg-white">
+                <CardHeader className="bg-muted/30 pb-4 border-b border-border">
+                  <CardTitle className="text-base text-center text-muted-foreground">Puntaje total</CardTitle>
+                  <div className="text-5xl font-black text-center text-primary mt-2">{resultData.totalChecks}<span className="text-2xl text-muted-foreground">/15</span></div>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <div className="space-y-4 mb-6">
+                    <h4 className="font-semibold text-sm text-foreground uppercase tracking-wide">Desglose por área</h4>
+                    <div className="space-y-3">
+                      {SECTIONS.map((section, idx) => {
+                        const score = resultData.scoresPorSeccion[(idx + 1).toString()] || 0;
+                        const percentage = (score / 3) * 100;
+                        const isHighRisk = score >= 2;
+                        return (
+                          <div key={idx} className="space-y-1.5">
+                            <div className="flex justify-between text-sm"><span className="text-muted-foreground flex items-center gap-1.5"><span>{section.icon}</span><span className="font-medium text-foreground">{section.title}</span></span><span className={`font-bold ${isHighRisk ? 'text-destructive' : 'text-muted-foreground'}`}>{score}/3</span></div>
+ <Progress value={percentage} className={`h-1.5 ${isHighRisk ? 'bg-destructive/20 [&>div]:bg-destructive' : '[&>div]:bg-primary'}`} />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="bg-muted/30 p-5 rounded-xl border border-border"><h4 className="font-bold text-foreground mb-2 flex items-center gap-2"><AlertCircle className="w-5 h-5 text-accent" />Análisis</h4><p className="text-sm text-muted-foreground leading-relaxed">{resultData.diagnostico}</p></div>
+                </CardContent>
+              </Card>
+              <div className="mt-2 flex flex-col gap-3">
+                <Button size="lg" className="w-full h-14 text-base font-bold rounded-xl shadow-lg hover-elevate bg-[#25D366] hover:bg-[#20bd5a] text-white border border-[#1da851]" onClick={contactRodrigo} data-testid="button-whatsapp-contact"><MessageCircle className="w-6 h-6 mr-2" />Analizar mi PyME con un experto</Button>
+                <p className="text-xs text-center text-muted-foreground">Hablemos sobre cómo optimizar tu negocio y recuperar tu tiempo.</p>
+                <div className="border-t border-border pt-3"><Button variant="outline" size="lg" className="w-full h-12 text-sm font-semibold rounded-xl border-border text-muted-foreground hover:text-foreground hover:bg-muted/50" onClick={shareQuiz} data-testid="button-share-quiz"><Share2 className="w-4 h-4 mr-2" />¿Tu socio sabe cómo está su empresa? Mandaselo</Button></div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+</details>
+
+---
+
+### 📄 Archivo 2: artifacts/autodiagnostico/src/pages/Admin.tsx
+(Panel de administración — prospectos, filtros, exportar Word/PDF)
+
+<details>
+<summary>Ver código completo</summary>
+
+tsx
+import { useState } from "react";
+import { useListDiagnosticoProspectos, getListDiagnosticoProspectosQueryKey, useDeleteProspecto, useUpdateProspecto } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Briefcase, Eye, EyeOff, MessageCircle, Users, TrendingUp, AlertTriangle, CheckCircle2, Calendar, BarChart2, Phone, ChevronDown, ChevronUp, ClipboardList, Trash2, Pencil, X, Check, FileDown } from "lucide-react";
+import { toast } from "sonner";
+
+const ADMIN_PASSWORD = "rl-impulso-2025";
+const SESSION_KEY = "autodiagnostico_admin_auth";
+
+const SECCIONES: Record<string, string> = { "1": "Dependencia", "2": "Operación", "3": "Equipo", "4": "Resultados", "5": "Personal" };
+function AuthGate({ onAuth }: { onAuth: () => void }) {
+  const [pw, setPw] = useState("");
+  const [showPw, setShowPw] = useState(false);
+  const [error, setError] = useState(false);
+  const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); if (pw === ADMIN_PASSWORD) { sessionStorage.setItem(SESSION_KEY, "1"); onAuth(); } else { setError(true); setPw(""); } };
+  return (
+    <div className="min-h-[100dvh] flex items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-sm shadow-lg">
+        <CardHeader className="text-center pb-2">
+          <div className="inline-flex items-center justify-center p-3 bg-primary/10 rounded-full mx-auto mb-3"><Briefcase className="w-7 h-7 text-primary" /></div>
+          <CardTitle className="text-xl">Panel de Prospectos</CardTitle>
+          <p className="text-sm text-muted-foreground">RL Impulso Comercial Industrial</p>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="relative">
+              <Input type={showPw ? "text" : "password"} placeholder="Contraseña" value={pw} onChange={(e) => { setPw(e.target.value); setError(false); }} className="h-12 pr-10" autoFocus />
+              <button type="button" onClick={() => setShowPw((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">{showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
+            </div>
+            {error && <p className="text-sm text-destructive text-center">Contraseña incorrecta</p>}
+            <Button type="submit" className="w-full h-12 bg-primary text-primary-foreground font-semibold">Ingresar</Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function NivelBadge({ nivel }: { nivel: string }) {
+  const cfg = { verde: { label: "Verde", className: "bg-emerald-100 text-emerald-800 border-emerald-200", icon: <CheckCircle2 className="w-3 h-3" /> }, amarillo: { label: "Amarillo", className: "bg-yellow-100 text-yellow-800 border-yellow-200", icon: <AlertTriangle className="w-3 h-3" /> }, rojo: { label: "Rojo", className: "bg-red-100 text-red-800 border-red-200", icon: <TrendingUp className="w-3 h-3" /> } }[nivel] ?? { label: nivel, className: "bg-gray-100 text-gray-700 border-gray-200", icon: null };
+  return <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cfg.className}`}>{cfg.icon}{cfg.label}</span>;
+}
+
+function exportProspecto(p: any, format: "pdf" | "word") {
+const scores: Record<string, number> = p.scoresPorSeccion ?? {};
+  const fecha = new Date(p.createdAt).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const seccionesHtml = Object.entries(SECCIONES).map(([key, label]) => { const score = scores[key] ?? 0; const bars = "█".repeat(score) + "░".repeat(3 - score); return `<tr><td style="padding:4px 8px;">${label}</td><td style="padding:4px 8px;font-family:monospace;">${bars}</td><td style="padding:4px 8px;text-align:center;">${score}/3</td></tr>`; }).join("");
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><style>body{font-family:Arial,sans-serif;font-size:13px;color:#1a1a1a;max-width:700px;margin:40px auto;padding:0 20px;}h1{color:#1c3a5e;font-size:20px;margin-bottom:4px;}h2{color:#1c3a5e;font-size:14px;border-bottom:2px solid #b07d1a;padding-bottom:4px;margin-top:24px;}.meta{color:#666;font-size:12px;margin-bottom:20px;}.nivel{display:inline-block;padding:3px 12px;border-radius:20px;font-weight:bold;font-size:12px;}.verde{background:#d1fae5;color:#065f46;}.amarillo{background:#fef9c3;color:#713f12;}.rojo{background:#fee2e2;color:#991b1b;}table{border-collapse:collapse;width:100%;}td{border:1px solid #e5e7eb;}.plan{background:#eff6ff;border-left:4px solid #1c3a5e;padding:12px 16px;white-space:pre-line;line-height:1.7;}.diag{background:#f9fafb;border-left:4px solid #b07d1a;padding:12px 16px;line-height:1.7;}@media print{body{margin:20px;}}</style></head><body><h1>Autodiagnóstico Empresarial</h1><p class="meta">RL Impulso Comercial Industrial &nbsp;|&nbsp; ${fecha}</p><h2>Datos del prospecto</h2><p><strong>Nombre:</strong> ${p.nombre}</p><p><strong>WhatsApp:</strong> ${p.whatsapp || "—"}</p><p><strong>Puntaje:</strong> ${p.totalChecks}/15 &nbsp;&nbsp; <span class="nivel ${p.nivel}">${p.nivel.charAt(0).toUpperCase() + p.nivel.slice(1)}</span></p><h2>Desglose por área</h2><table><thead><tr><th style="padding:4px 8px;text-align:left;background:#f3f4f6;">Área</th><th style="padding:4px 8px;background:#f3f4f6;">Score</th><th style="padding:4px 8px;background:#f3f4f6;">Pts</th></tr></thead><tbody>${seccionesHtml}</tbody></table>${p.diagnosticoTexto ? `<h2>Diagnóstico</h2><div class="diag">${p.diagnosticoTexto}</div>` : ""}${p.planDeAccion ? `<h2>Plan de acción inicial</h2><div class="plan">${p.planDeAccion}</div>` : ""}</body></html>`;
+  if (format === "pdf") { const win = window.open("", "_blank"); if (win) { win.document.write(html); win.document.close(); win.focus(); setTimeout(() => win.print(), 400); } }
+  else { const blob = new Blob(["\ufeff", html], { type: "application/msword" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `diagnostico-${p.nombre.replace(/\s+/g, "-")}.doc`; a.click(); URL.revokeObjectURL(url); }
+}
+
+function ProspectCard({ p, onDeleted, onUpdated }: { p: any; onDeleted: () => void; onUpdated: (updated: any) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [planDraft, setPlanDraft] = useState(p.planDeAccion ?? "");
+  const [editingDiag, setEditingDiag] = useState(false);
+  const [diagDraft, setDiagDraft] = useState(p.diagnosticoTexto ?? "");
+  const deleteMutation = useDeleteProspecto();
+  const updateMutation = useUpdateProspecto();
+  const fecha = new Date(p.createdAt).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const waUrl = p.whatsapp ? `https://wa.me/${p.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(`Hola ${p.nombre}, vi que completaste el autodiagnóstico empresarial. Tu nivel es ${p.nivel} con ${p.totalChecks}/15 indicadores. ¿Querés que conversemos?`)}` : null;
+const scores: Record<string, number> = p.scoresPorSeccion ?? {};
+  const handleDelete = async () => { await deleteMutation.mutateAsync({ id: p.id }); toast.success(`${p.nombre} eliminado`); onDeleted(); };
+  const handleSavePlan = async () => { const updated = await updateMutation.mutateAsync({ id: p.id, data: { planDeAccion: planDraft } }); setEditingPlan(false); onUpdated(updated); toast.success("Plan de acción guardado"); };
+  const handleSaveDiag = async () => { const updated = await updateMutation.mutateAsync({ id: p.id, data: { diagnosticoTexto: diagDraft } }); setEditingDiag(false); onUpdated(updated); toast.success("Diagnóstico guardado"); };
+
+  return (
+    <Card className="border-border shadow-sm hover:shadow-md transition-shadow">
+      <CardContent className="p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <p className="font-bold text-foreground text-base truncate">{p.nombre}</p>
+            {p.empresa && <p className="text-xs font-semibold text-accent truncate mt-0.5">{p.empresa}</p>}
+            {p.email && <p className="text-xs text-muted-foreground truncate mt-0.5">{p.email}</p>}
+            {p.whatsapp ? <p className="text-sm text-muted-foreground flex items-center gap-1 mt-0.5"><Phone className="w-3 h-3 shrink-0" />{p.whatsapp}</p> : <p className="text-xs text-muted-foreground/60 italic mt-0.5">Sin WhatsApp</p>}
+          </div>
+          <div className="flex flex-col items-end gap-1.5 shrink-0"><NivelBadge nivel={p.nivel} /><span className="text-2xl font-black text-primary leading-none">{p.totalChecks}<span className="text-sm font-medium text-muted-foreground">/15</span></span></div>
+        </div>
+        <div className="space-y-1.5">
+          {Object.entries(SECCIONES).map(([key, label]) => { const score = scores[key] ?? 0; const pct = (score / 3) * 100; const high = score >= 2; return (<div key={key} className="flex items-center gap-2"><span className="text-xs text-muted-foreground w-20 shrink-0">{label}</span><div className="flex-1 bg-muted/40 rounded-full h-1.5 overflow-hidden"><div className={`h-full rounded-full transition-all ${high ? "bg-destructive" : "bg-primary/60"}`} style={{ width: `${pct}%` }} /></div><span className={`text-xs font-bold w-6 text-right ${high ? "text-destructive" : "text-muted-foreground"}`}>{score}/3</span></div>); })}
+        </div>
+        {(p.diagnosticoTexto || p.planDeAccion) && (
+          <div className="border-t border-border pt-3 space-y-3">
+            <button type="button" onClick={() => setExpanded((v) => !v)} className="w-full flex items-center justify-between text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"><span className="flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5 text-accent" />Diagnóstico y plan de acción</span>{expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}</button>
+            {expanded && (
+              <div className="space-y-3">
+<div className="bg-muted/30 rounded-lg p-3 space-y-2">
+                  <div className="flex items-center justify-between"><p className="text-xs font-bold text-muted-foreground">Diagnóstico</p>{!editingDiag && (<button onClick={() => { setDiagDraft(p.diagnosticoTexto ?? ""); setEditingDiag(true); }} className="text-muted-foreground hover:text-primary"><Pencil className="w-3 h-3" /></button>)}</div>
+                  {editingDiag ? (<div className="space-y-2"><textarea className="w-full text-xs border border-input rounded-md p-2 bg-background text-foreground resize-none focus:outline-none focus:ring-2 focus:ring-primary/40" rows={4} value={diagDraft} onChange={(e) => setDiagDraft(e.target.value)} /><div className="flex gap-2"><Button size="sm" className="h-7 text-xs" onClick={handleSaveDiag} disabled={updateMutation.isPending}><Check className="w-3 h-3 mr-1" />Guardar</Button><Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setEditingDiag(false)}><X className="w-3 h-3 mr-1" />Cancelar</Button></div></div>) : (<p className="text-xs text-foreground leading-relaxed">{p.diagnosticoTexto}</p>)}
+                </div>
+                <div className="bg-primary/5 border border-primary/20 rounded-lg p-3 space-y-2">
+                  <div className="flex items-center justify-between"><p className="text-xs font-bold text-primary flex items-center gap-1.5"><ClipboardList className="w-3.5 h-3.5" />Plan de acción</p>{!editingPlan && (<button onClick={() => { setPlanDraft(p.planDeAccion ?? ""); setEditingPlan(true); }} className="text-primary/60 hover:text-primary"><Pencil className="w-3 h-3" /></button>)}</div>
+                  {editingPlan ? (<div className="space-y-2"><textarea className="w-full text-xs border border-input rounded-md p-2 bg-background text-foreground resize-none focus:outline-none focus:ring-2 focus:ring-primary/40" rows={5} value={planDraft} onChange={(e) => setPlanDraft(e.target.value)} /><div className="flex gap-2"><Button size="sm" className="h-7 text-xs" onClick={handleSavePlan} disabled={updateMutation.isPending}><Check className="w-3 h-3 mr-1" />Guardar</Button><Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setEditingPlan(false)}><X className="w-3 h-3 mr-1" />Cancelar</Button></div></div>) : (<div className="text-xs text-foreground leading-relaxed whitespace-pre-line">{p.planDeAccion || <span className="text-muted-foreground italic">Sin plan generado todavía</span>}</div>)}
+                </div>
+                <div className="flex gap-2 pt-1"><Button size="sm" variant="outline" className="h-8 text-xs flex-1" onClick={() => exportProspecto(p, "word")}><FileDown className="w-3.5 h-3.5 mr-1.5" />Descargar Word</Button><Button size="sm" variant="outline" className="h-8 text-xs flex-1" onClick={() => exportProspecto(p, "pdf")}><FileDown className="w-3.5 h-3.5 mr-1.5" />Guardar PDF</Button></div>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="flex items-center justify-between pt-1 border-t border-border">
+<span className="text-xs text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" />{fecha}</span>
+          <div className="flex items-center gap-2">
+            {waUrl && (<a href={waUrl} target="_blank" rel="noopener noreferrer"><Button size="sm" className="h-8 bg-[#25D366] hover:bg-[#20bd5a] text-white text-xs font-semibold border border-[#1da851]"><MessageCircle className="w-3.5 h-3.5 mr-1.5" />WhatsApp</Button></a>)}
+            {!confirmDelete ? (<Button size="sm" variant="outline" className="h-8 text-xs text-destructive border-destructive/30 hover:bg-destructive hover:text-white" onClick={() => setConfirmDelete(true)}><Trash2 className="w-3.5 h-3.5" /></Button>) : (<div className="flex gap-1"><Button size="sm" className="h-8 text-xs bg-destructive hover:bg-destructive/90 text-white" onClick={handleDelete} disabled={deleteMutation.isPending}>Eliminar</Button><Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setConfirmDelete(false)}><X className="w-3.5 h-3.5" /></Button></div>)}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Dashboard() {
+  const queryClient = useQueryClient();
+  const { data: prospectos = [], isLoading, isError, refetch } = useListDiagnosticoProspectos();
+  const [localProspectos, setLocalProspectos] = useState<any[] | null>(null);
+  const [search, setSearch] = useState("");
+  const [filterNivel, setFilterNivel] = useState<"todos" | "verde" | "amarillo" | "rojo">("todos");
+  const lista = localProspectos ?? (prospectos as any[]);
+  const handleDeleted = (id: number) => { setLocalProspectos((lista).filter((p: any) => p.id !== id)); queryClient.invalidateQueries({ queryKey: getListDiagnosticoProspectosQueryKey() }); };
+  const handleUpdated = (updated: any) => { setLocalProspectos((lista).map((p: any) => p.id === updated.id ? updated : p)); queryClient.invalidateQueries({ queryKey: getListDiagnosticoProspectosQueryKey() }); };
+  const filtered = lista.filter((p: any) => { const matchSearch = p.nombre.toLowerCase().includes(search.toLowerCase()) || (p.whatsapp ?? "").includes(search); const matchNivel = filterNivel === "todos" || p.nivel === filterNivel; return matchSearch && matchNivel; });
+  const totals = { total: lista.length, verde: lista.filter((p: any) => p.nivel === "verde").length, amarillo: lista.filter((p: any) => p.nivel === "amarillo").length, rojo: lista.filter((p: any) => p.nivel === "rojo").length };
+
+  return (
+    <div className="min-h-[100dvh] bg-background">
+      <div className="bg-primary text-primary-foreground px-4 py-5">
+        <div className="max-w-2xl mx-auto">
+          <div className="flex items-center gap-3 mb-1"><Briefcase className="w-5 h-5 text-accent" /><span className="text-sm font-semibold uppercase tracking-widest opacity-80">RL Impulso Comercial</span></div>
+          <h1 className="text-2xl font-extrabold">Prospectos Autodiagnóstico</h1>
+          <p className="text-sm opacity-70 mt-1">Solo visible para vos</p>
+        </div>
+      </div>
+ <div className="max-w-2xl mx-auto px-4 py-6 space-y-6">
+        <div className="grid grid-cols-4 gap-3">
+          {[{ label: "Total", value: totals.total, icon: <Users className="w-4 h-4" />, color: "text-primary" }, { label: "Verde", value: totals.verde, icon: <CheckCircle2 className="w-4 h-4" />, color: "text-emerald-600" }, { label: "Amarillo", value: totals.amarillo, icon: <AlertTriangle className="w-4 h-4" />, color: "text-yellow-600" }, { label: "Rojo", value: totals.rojo, icon: <TrendingUp className="w-4 h-4" />, color: "text-red-600" }].map((s) => (<Card key={s.label} className="border-border shadow-sm"><CardContent className="p-3 text-center"><div className={`flex justify-center mb-1 ${s.color}`}>{s.icon}</div><div className={`text-2xl font-black ${s.color}`}>{s.value}</div><div className="text-xs text-muted-foreground">{s.label}</div></CardContent></Card>))}
+        </div>
+        <div className="flex gap-2">
+          <Input placeholder="Buscar por nombre o WhatsApp..." value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1 h-10" />
+          <select value={filterNivel} onChange={(e) => setFilterNivel(e.target.value as any)} className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"><option value="todos">Todos</option><option value="verde">Verde</option><option value="amarillo">Amarillo</option><option value="rojo">Rojo</option></select>
+          <Button variant="outline" size="icon" onClick={() => { setLocalProspectos(null); refetch(); }} className="h-10 w-10 shrink-0"><BarChart2 className="w-4 h-4" /></Button>
+        </div>
+        {isLoading && <div className="text-center py-12 text-muted-foreground">Cargando prospectos...</div>}
+        {isError && <div className="text-center py-12 text-destructive">Error al cargar. Intentá de nuevo.</div>}
+        {!isLoading && !isError && filtered.length === 0 && (<div className="text-center py-16 space-y-2"><Users className="w-10 h-10 text-muted-foreground/40 mx-auto" /><p className="text-muted-foreground">{lista.length === 0 ? "Todavía no hay prospectos. Compartí el test." : "Ningún prospecto coincide con los filtros."}</p></div>)}
+        {!isLoading && !isError && filtered.length > 0 && (<div className="space-y-4">{filtered.map((p: any) => (<ProspectCard key={p.id} p={p} onDeleted={() => handleDeleted(p.id)} onUpdated={handleUpdated} />))}</div>)}
+      </div>
+    </div>
+  );
+}
+
+export default function Admin() {
+  const [authed, setAuthed] = useState(() => sessionStorage.getItem(SESSION_KEY) === "1");
+  if (!authed) return <AuthGate onAuth={() => setAuthed(true)} />;
+  return <Dashboard />;
+}
+
+</details>
+
+---
+
+### 📄 Archivo 3: artifacts/api-server/src/routes/autodiagnostico.ts
+(Backend — recibe el test, llama a la IA, guarda en base de datos)
+<details>
+<summary>Ver código completo</summary>
+
+typescript
+import { Router } from "express";
+import { db } from "@workspace/db";
+import { diagnosticoProspectosTable } from "@workspace/db";
+import { desc, eq } from "drizzle-orm";
+import { SubmitDiagnosticoBody } from "@workspace/api-zod";
+import OpenAI from "openai";
+import { logger } from "../lib/logger";
+
+const router = Router();
+
+const TEXTOS_BASE = {
+  verde: { resumen: "Tu empresa todavía te contiene. Tenés una base sólida sobre la que apoyarte.", conclusion: "El momento ideal para estructurar antes de que el crecimiento traiga caos. Las empresas que ordenan su casa en esta etapa escalan mucho más rápido y con menos desgaste." },
+  amarillo: { resumen: "Estás en zona de alerta. Las señales ya aparecen y el desgaste va creciendo.", conclusion: "Sin intervención, los problemas actuales se van a amplificar con el tiempo. Este es el momento de actuar — no de esperar a que explote." },
+  rojo: { resumen: "Tu empresa claramente te quedó chica. No se arregla trabajando más — se transforma pensando distinto.", conclusion: "Necesitás ordenar, estructurar y recuperar el aire. El camino existe, pero requiere un cambio de perspectiva y un plan concreto." },
+};
+
+const NOMBRE_SECCIONES: Record<string, string> = { "1": "Dependencia del dueño", "2": "Operación y tiempo", "3": "Equipo", "4": "Resultados y claridad", "5": "Sentimiento personal" };
+
+router.post("/autodiagnostico/submit", async (req, res): Promise<void> => {
+  const parsed = SubmitDiagnosticoBody.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Datos inválidos" }); return; }
+
+  const { nombre, empresa, email, whatsapp, totalChecks, nivel, scoresPorSeccion, otrosPorSeccion } = parsed.data;
+  const nivelKey = totalChecks <= 4 ? "verde" : totalChecks <= 8 ? "amarillo" : "rojo";
+  const textos = TEXTOS_BASE[nivelKey];
+
+  const seccionesAltas = Object.entries(scoresPorSeccion ?? {}).filter(([, v]) => (v as number) >= 2).map(([k]) => NOMBRE_SECCIONES[k] ?? `Sección ${k}`).join(", ");
+  const otrosTexto = Object.entries(otrosPorSeccion ?? {}).filter(([, v]) => (v as string).trim().length > 0).map(([k, v]) => k === "ia" ? `- Adopción tecnológica/IA: "${v}"` : `- ${NOMBRE_SECCIONES[k] ?? `Sección ${k}`}: "${v}"`).join("\n");
+
+  let diagnostico = `${textos.resumen} ${textos.conclusion}`;
+  let planDeAccion: string | null = null;
+
+  const openaiKey = process.env["AI_INTEGRATIONS_OPENAI_API_KEY"];
+  const openaiBase = process.env["AI_INTEGRATIONS_OPENAI_BASE_URL"];
+
+  if (openaiKey && openaiBase) {
+    const openai = new OpenAI({ apiKey: openaiKey, baseURL: openaiBase });
+    const contextoBase = `Empresario: ${nombre}. Marcó ${totalChecks}/15 indicadores. Áreas más críticas: ${seccionesAltas || "ninguna en particular"}.` + (otrosTexto ? `\nSituaciones específicas:\n${otrosTexto}` : "");
+ try {
+      const chat = await openai.chat.completions.create({ model: "gpt-4o-mini", max_completion_tokens: 120, temperature: 0.5, messages: [{ role: "system", content: "Sos un consultor empresarial directo y empático. Personalizá el diagnóstico usando SOLO los textos base — no inventés conceptos nuevos. Devolvé exactamente 2 oraciones. Sin emojis. Sin presentaciones." }, { role: "user", content: contextoBase + `\n\nTextos base:\n- Resumen: "${textos.resumen}"\n- Conclusión: "${textos.conclusion}"\n\nPersonalizá levemente. Respetá el tono directo.` }] });
+      const aiText = chat.choices[0]?.message?.content?.trim();
+      if (aiText && aiText.length > 20) diagnostico = aiText;
+    } catch (err) { logger.warn({ err: (err as Error).message }, "AI diagnosis fallback to fixed text"); }
+
+    try {
+      const planChat = await openai.chat.completions.create({ model: "gpt-4o-mini", max_completion_tokens: 220, temperature: 0.3, messages: [{ role: "system", content: "Sos un consultor empresarial. Generá un PLAN DE ACCIÓN INICIAL de exactamente 3 pasos.\nREGLAS ESTRICTAS:\n- Usá ÚNICAMENTE frameworks reconocidos: EOS/Traction (Gino Wickman), E-Myth (Gerber), OKRs, Lean, Kaizen, método DACI, delegación situacional (Hersey-Blanchard).\n- Cada paso: acción concreta + metodología entre paréntesis.\n- NO inventés estrategias propias. NO uses términos vagos.\n- Formato exacto:\n1. [Acción concreta] (Fuente: [Framework])\n2. [Acción concreta] (Fuente: [Framework])\n3. [Acción concreta] (Fuente: [Framework])\n- Máximo 15 palabras por paso. Sin introducción. Sin cierre." }, { role: "user", content: contextoBase }] });
+      const planText = planChat.choices[0]?.message?.content?.trim();
+      if (planText && planText.length > 10) planDeAccion = planText;
+    } catch (err) { logger.warn({ err: (err as Error).message }, "AI plan fallback to null"); }
+  }
+
+  try {
+    await db.insert(diagnosticoProspectosTable).values({ nombre, empresa: empresa ?? null, email: email ?? null, whatsapp: whatsapp ?? null, totalChecks, nivel: nivelKey, scoresPorSeccion: scoresPorSeccion as Record<string, number>, diagnosticoTexto: diagnostico, planDeAccion });
+  } catch (err) { logger.error({ err: (err as Error).message }, "Error saving diagnostico prospect"); }
+
+  res.json({ diagnostico, planDeAccion, nivel: nivelKey, totalChecks });
+});
+
+router.delete("/autodiagnostico/prospectos/:id", async (req, res): Promise<void> => {
+  const id = parseInt(req.params["id"] ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "ID inválido" }); return; }
+  await db.delete(diagnosticoProspectosTable).where(eq(diagnosticoProspectosTable.id, id));
+  res.status(204).end();
+});
+
+router.patch("/autodiagnostico/prospectos/:id", async (req, res): Promise<void> => {
+  const id = parseInt(req.params["id"] ?? "");
+  if (isNaN(id)) { res.status(400).json({ error: "ID inválido" }); return; }
+  const { planDeAccion, diagnosticoTexto } = req.body as { planDeAccion?: string | null; diagnosticoTexto?: string | null };
+  const updates: Record<string, unknown> = {};
+  if (planDeAccion !== undefined) updates["planDeAccion"] = planDeAccion;
+  if (diagnosticoTexto !== undefined) updates["diagnosticoTexto"] = diagnosticoTexto;
+  const [updated] = await db.update(diagnosticoProspectosTable).set(updates).where(eq(diagnosticoProspectosTable.id, id)).returning();
+  if (!updated) { res.status(404).json({ error: "No encontrado" }); return; }
+res.json({ id: updated.id, nombre: updated.nombre, empresa: updated.empresa ?? null, email: updated.email ?? null, whatsapp: updated.whatsapp ?? null, totalChecks: updated.totalChecks, nivel: updated.nivel, scoresPorSeccion: updated.scoresPorSeccion ?? {}, diagnosticoTexto: updated.diagnosticoTexto ?? null, planDeAccion: updated.planDeAccion ?? null, createdAt: updated.createdAt.toISOString() });
+});
+
+router.get("/autodiagnostico/prospectos", async (_req, res): Promise<void> => {
+  const rows = await db.select().from(diagnosticoProspectosTable).orderBy(desc(diagnosticoProspectosTable.createdAt));
+  res.json(rows.map((r) => ({ id: r.id, nombre: r.nombre, empresa: r.empresa ?? null, email: r.email ?? null, whatsapp: r.whatsapp ?? null, totalChecks: r.totalChecks, nivel: r.nivel, scoresPorSeccion: r.scoresPorSeccion ?? {}, diagnosticoTexto: r.diagnosticoTexto ?? null, planDeAccion: r.planDeAccion ?? null, createdAt: r.createdAt.toISOString() })));
+});
+
+export default router;
+
+</details>
